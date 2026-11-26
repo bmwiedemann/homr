@@ -9,6 +9,7 @@ from homr.debug import Debug
 from homr.image_utils import crop_image_and_return_new_top
 from homr.model import MultiStaff, Staff
 from homr.point_mapping import PointMapping, chain, identity, undo_crop, undo_resize
+from homr.position_snap import snap_to_noteheads
 from homr.simple_logging import eprint
 from homr.staff_dewarping import StaffDewarping, dewarp_staff_image
 from homr.staff_parsing_tromr import parse_staff_tromr
@@ -237,6 +238,13 @@ def parse_staff_image(
         center = _get_symbol_center(symbol)
         if center is not None:
             symbol.image_coordinates = page_to_input_image(staff_to_page(center))
+    # the attention point is rough: move notes onto the detected noteheads
+    heads = [page_to_input_image(note.center) for note in staff.get_notes()]
+    a = page_to_input_image((0.0, 0.0))
+    b = page_to_input_image((0.0, float(staff.average_unit_size)))
+    unit = math.hypot(b[0] - a[0], b[1] - a[1])
+    moved = snap_to_noteheads(result, heads, unit)
+    eprint("Snapped", moved, "note positions to noteheads on staff", index)
     if debug.debug:
         result_image = staff_image.copy()
         for i, symbol in enumerate(result):
