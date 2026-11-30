@@ -3,7 +3,7 @@ from typing import Any
 import numpy as np
 import onnxruntime as ort
 
-from homr.onnx_providers import gpu_providers
+from homr.onnx_providers import CPU_PROVIDERS, gpu_providers
 from homr.simple_logging import eprint
 from homr.transformer.configs import Config
 from homr.transformer.vocabulary import EncodedSymbol
@@ -217,11 +217,15 @@ def get_decoder(config: Config) -> ScoreDecoder:
         except Exception as ex:
             eprint(ex)
             eprint("Going on without GPU support")
-            onnx_transformer = ort.InferenceSession(config.filepaths.decoder_path_fp16)
+            onnx_transformer = ort.InferenceSession(
+                config.filepaths.decoder_path_fp16, providers=CPU_PROVIDERS
+            )
             fp16 = True
 
     else:
-        onnx_transformer = ort.InferenceSession(config.filepaths.decoder_path)
+        onnx_transformer = ort.InferenceSession(
+            config.filepaths.decoder_path, providers=CPU_PROVIDERS
+        )
         fp16 = False
 
     return ScoreDecoder(onnx_transformer, fp16, use_gpu, config=config)

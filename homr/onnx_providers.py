@@ -67,6 +67,11 @@ def coreml_mlprogram_providers(model_path: str, compute_units: str = "ALL") -> l
     return [("CoreMLExecutionProvider", options)]
 
 
+# Sessions that are meant to run on the CPU name it: without a provider list an
+# onnxruntime build with GPU providers (onnxruntime-gpu) may choose for itself.
+CPU_PROVIDERS = ["CPUExecutionProvider"]
+
+
 def cuda_available() -> bool:
     return "CUDAExecutionProvider" in ort.get_available_providers()
 

@@ -2,6 +2,7 @@ import numpy as np
 import onnxruntime as ort
 
 from homr.onnx_providers import (
+    CPU_PROVIDERS,
     coreml_available,
     coreml_mlprogram_providers,
     gpu_providers,
@@ -38,7 +39,9 @@ class Encoder:
             except Exception as ex:
                 eprint(ex)
                 eprint("Going on without GPU support")
-                self.encoder = ort.InferenceSession(config.filepaths.encoder_path_fp16)
+                self.encoder = ort.InferenceSession(
+                    config.filepaths.encoder_path_fp16, providers=CPU_PROVIDERS
+                )
                 self.fp16 = True
 
         elif config.use_coreml_encoder and coreml_available():
@@ -58,11 +61,15 @@ class Encoder:
             except Exception as ex:
                 eprint(ex)
                 eprint("Could not create the CoreML encoder session, using the CPU instead")
-                self.encoder = ort.InferenceSession(config.filepaths.encoder_path)
+                self.encoder = ort.InferenceSession(
+                    config.filepaths.encoder_path, providers=CPU_PROVIDERS
+                )
                 self.fp16 = False
 
         else:
-            self.encoder = ort.InferenceSession(config.filepaths.encoder_path)
+            self.encoder = ort.InferenceSession(
+                config.filepaths.encoder_path, providers=CPU_PROVIDERS
+            )
             self.fp16 = False
 
         self.io_binding = self.encoder.io_binding()
