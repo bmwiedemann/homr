@@ -6,7 +6,7 @@ from PIL import Image
 
 from homr.simple_logging import eprint
 from homr.transformer.configs import Config
-from homr.transformer.decoder_inference import get_decoder
+from homr.transformer.decoder_inference import StaffPrefix, get_decoder
 from homr.transformer.encoder_inference import Encoder
 from homr.transformer.vocabulary import EncodedSymbol
 from homr.type_definitions import NDArray
@@ -27,9 +27,9 @@ class Staff2Score:
                 "Failed to find tokenizer config" + self.config.filepaths.rhythmtokenizer
             )  # noqa: E501
 
-    def predict(self, image: NDArray) -> list[EncodedSymbol]:
+    def predict(self, image: NDArray, prefix: StaffPrefix | None = None) -> list[EncodedSymbol]:
         """
-        Inference an image (NDArray) using Tromr.
+        Inference an image (NDArray) using Tromr. prefix: see ScoreDecoder.generate.
         """
         x = _transform(image=image)
 
@@ -55,6 +55,7 @@ class Staff2Score:
             seq_len=self.config.max_seq_len,
             eos_token=self.config.eos_token,
             context=context,
+            prefix=prefix,
         )
 
         eprint(f"Inference Time Tromr: {perf_counter()-t0}")

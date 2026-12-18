@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -6,8 +7,98 @@ import onnxruntime as ort
 from homr.onnx_providers import gpu_providers
 from homr.simple_logging import eprint
 from homr.transformer.configs import Config
-from homr.transformer.vocabulary import EncodedSymbol
+from homr.transformer.vocabulary import EncodedSymbol, empty, nonote
 from homr.type_definitions import NDArray
+
+# the symbols a staff starts with; time signatures are kept, never forced
+PREFIX_KINDS = (("clef", "clef"), ("key", "keySignature"), ("time", "timeSignature"))
+
+
+@dataclass(frozen=True)
+class StaffPrefix:
+    """The clef and key signature a staff is known to start with, as decoder tokens
+    ("clef_C1", "keySignature_2"); None where not known."""
+
+    clef: str | None = None
+    key: str | None = None
+
+
+def _without_octave(clef: str) -> str:
+    """clef_G2_8vb -> clef_G2"""
+    return clef.removesuffix("_8vb").removesuffix("_8va")
+
+
+# the samples of one decoder step: rhythm, pitch, lift, position, articulation, slur
+Samples = tuple[NDArray, NDArray, NDArray, NDArray, NDArray, NDArray]
+
+
+class _Prefix:
+    """Replaces or puts in the clef and key signature a staff starts with, see
+    ScoreDecoder.generate."""
+
+    def __init__(self, prefix: StaffPrefix, config: Config) -> None:
+        self.config = config
+        given = {"clef": prefix.clef, "key": prefix.key}
+        self.want = {
+            k: config.rhythm_vocab[v] for k, v in given.items() if v in config.rhythm_vocab
+        }
+        self.done: set[str] = set()
+        self.active = True
+        self.inv = {v: k for k, v in config.rhythm_vocab.items()}
+
+    @staticmethod
+    def kind(token: str) -> str | None:
+        for kind, start in PREFIX_KINDS:
+            if token.startswith(start):
+                return kind
+        return None
+
+    def _agrees(self, kind: str, token: str) -> bool:
+        """A plain clef which is wanted accepts the decoder's octave clef of the same sign
+        (clef_G2 and clef_G2_8vb): the prefix gives the sign, not the octave."""
+        wanted = self.inv[self.want[kind]]
+        if token == wanted:
+            return True
+        return kind == "clef" and wanted == _without_octave(wanted) == _without_octave(token)
+
+    def _tokens(self, kind: str) -> Samples:
+        """The symbol as the training data writes it: a clef has a position and its
+        other fields empty, a key signature has none of them."""
+        cfg = self.config
+        field = empty if kind == "clef" else nonote
+        position = "upper" if kind == "clef" else nonote
+        return (
+            np.array([[self.want[kind]]]),
+            np.array([[cfg.pitch_vocab[field]]]),
+            np.array([[cfg.lift_vocab[field]]]),
+            np.array([[cfg.position_vocab[position]]]),
+            np.array([[cfg.articulation_vocab[field]]]),
+            np.array([[cfg.slur_vocab[field]]]),
+        )
+
+    def choose(self, rhythm: int) -> Samples | None:
+        """None to keep the decoder's choice, else the samples to take instead."""
+        if not self.active:
+            return None
+        token = self.inv[rhythm]
+        if token == "chord":  # joins the clefs of a grand staff: still the prefix
+            return None
+        kind = self.kind(token)
+        if kind is not None:
+            self.done.add(kind)
+            if kind in self.want and not self._agrees(kind, token):
+                return self._tokens(kind)
+            return None
+        # the first symbol after the prefix: put in what is missing, clef first
+        if rhythm != self.config.eos_token:
+            for missing in ("clef", "key"):
+                if missing in self.want and missing not in self.done:
+                    if missing == "key" and self.inv[self.want["key"]] == "keySignature_0":
+                        continue
+                    self.done.add(missing)
+                    return self._tokens(missing)
+        self.active = False
+        return None
 
 
 class ScoreDecoder:
@@ -52,8 +143,16 @@ class ScoreDecoder:
         self,
         start_tokens: NDArray,
         nonote_tokens: NDArray,
+        prefix: StaffPrefix | None = None,
         **kwargs: Any,
     ) -> list[EncodedSymbol]:
+        """Greedy decoding of one staff.
+
+        prefix: the clef and key signature the staff is known to start with. Until the
+        first symbol which is not a clef, key or time signature, a clef or key signature
+        the decoder chooses is replaced by the given one, and one it leaves out is put
+        in; the notes are then decoded under them. The two clefs of a grand staff are
+        joined by a chord token: give it no clef."""
         num_dims = len(start_tokens.shape)
 
         if num_dims == 1:
@@ -72,6 +171,7 @@ class ScoreDecoder:
         context_reduced = kwargs["context"][:, :1]
 
         symbols: list[EncodedSymbol] = []
+        forcing = _Prefix(prefix, self.config) if prefix is not None else None
 
         for step in range(self.max_seq_len):
             x_lift = out_lift[:, -1:]  # for all: shape=(1,1)
@@ -122,6 +222,18 @@ class ScoreDecoder:
             articulation_sample = np.array([[articulationsp[:, -1, :].argmax()]])
             slur_sample = np.array([[slursp[:, -1, :].argmax()]])
             position_sample = np.array([[positionsp[:, -1, :].argmax()]])
+
+            if forcing is not None:
+                forced = forcing.choose(int(rhythm_sample[0][0]))
+                if forced is not None:
+                    (
+                        rhythm_sample,
+                        pitch_sample,
+                        lift_sample,
+                        position_sample,
+                        articulation_sample,
+                        slur_sample,
+                    ) = forced
 
             lift_token = detokenize(lift_sample, self.inv_lift_vocab)
             pitch_token = detokenize(pitch_sample, self.inv_pitch_vocab)

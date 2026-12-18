@@ -16,6 +16,7 @@ from homr.staff_parsing_tromr import parse_staff_tromr
 from homr.staff_regions import StaffRegions
 from homr.system_repair import _layout
 from homr.transformer.configs import Config, default_config
+from homr.transformer.decoder_inference import StaffPrefix
 from homr.transformer.vocabulary import EncodedSymbol, remove_duplicated_symbols
 from homr.triplet_restoration import restore_unmarked_triplets
 from homr.type_definitions import NDArray
@@ -236,12 +237,15 @@ def parse_staff_image(
     regions: StaffRegions,
     config: Config,
     page_to_input_image: PointMapping = identity,
+    prefix: StaffPrefix | None = None,
 ) -> list[EncodedSymbol]:
     staff_image, transformed_staff, staff_to_page = prepare_staff_image(
         debug, index, staff, image, regions=regions
     )
     eprint("Running TrOmr inference on staff image", index)
-    result = parse_staff_tromr(staff_image=staff_image, staff=transformed_staff, config=config)
+    result = parse_staff_tromr(
+        staff_image=staff_image, staff=transformed_staff, config=config, prefix=prefix
+    )
     result = read_numbers(staff_image, result, transformed_staff)
     for symbol in result:
         center = _get_symbol_center(symbol)
