@@ -4,7 +4,7 @@ import math
 import cv2
 import numpy as np
 
-from homr import constants
+from homr import clef_key_model, constants
 from homr.debug import Debug
 from homr.image_utils import crop_image_and_return_new_top
 from homr.model import MultiStaff, Staff
@@ -362,6 +362,7 @@ def parse_staffs(
     config: Config,
     selected_staff: int = -1,
     page_to_input_image: PointMapping = identity,
+    clef_key: clef_key_model.ClefKeyReader | None = None,
 ) -> list[list[EncodedSymbol]]:
     """
     Dewarps each staff and then runs it through an algorithm which extracts
@@ -369,8 +370,12 @@ def parse_staffs(
 
     page_to_input_image maps the coordinates of image back to the image the user provided,
     it's used to fill EncodedSymbol.image_coordinates.
+
+    clef_key: a model which reads every line's clef and key signature before the
+    transformer does, see homr/clef_key_model.py.
     """
     parts = [tuple(range(len(row.staffs))) for row in staffs]
+    lines_belong_together = True
     if len({len(staff.staffs) for staff in staffs}) > 1:
         # The voices are read across systems, a system with fewer staffs hides some
         assigned = _assign_parts(staffs)
@@ -378,6 +383,7 @@ def parse_staffs(
             eprint("The layout changes on the page, reading every staff on its own")
             staffs = [single for staff in staffs for single in staff.break_apart()]
             parts = [(0,)] * len(staffs)
+            lines_belong_together = False
         else:
             eprint("Staffs are hidden in some systems, parts of the systems:", assigned)
             parts = assigned
@@ -388,6 +394,10 @@ def parse_staffs(
     i = 0
     results: dict[tuple[int, int], list[EncodedSymbol]] = {}
     regions = StaffRegions(staffs)
+    if clef_key is not None:
+        clef_key.read_lines(
+            staffs, parts, number_of_voices, lines_belong_together, page_to_input_image
+        )
     for voice in range(number_of_voices):
         for staff_index, row in enumerate(staffs):
             if voice not in parts[staff_index]:
@@ -397,8 +407,9 @@ def parse_staffs(
                 i += 1
                 continue
             staff = row.staffs[parts[staff_index].index(voice)]
+            prefix = clef_key.prefix((staff_index, voice)) if clef_key is not None else None
             result_staff = parse_staff_image(
-                debug, i, staff, image, regions, config, page_to_input_image
+                debug, i, staff, image, regions, config, page_to_input_image, prefix
             )
             i += 1
             if len(result_staff) == 0:

@@ -203,10 +203,11 @@ def music21(kern_text: str, image: Path | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _run_homr_on_dir(image_dir: Path) -> None:
+def _run_homr_on_dir(image_dir: Path, options: list[str]) -> None:
     """Run homr on every image in image_dir, writing .musicxml alongside each."""
     result = subprocess.run(  # noqa: S603
-        ["poetry", "run", "python3", "-m", "homr.main", str(image_dir), "--no-title"],  # noqa: S607
+        ["poetry", "run", "python3", "-m", "homr.main", str(image_dir), "--no-title"]  # noqa: S607
+        + options,
         cwd=str(_REPO_ROOT),
         capture_output=True,  # if True does not show log from homr
         check=False,
@@ -224,7 +225,12 @@ class HomrTool:
     via batch_run(), which passes all images to homr as a directory in a single
     subprocess call - the neural network weights are loaded only once, making it
     significantly faster when processing many samples.
+
+    options: more homr options, for example ["--clef-key-model"].
     """
+
+    def __init__(self, options: list[str] | None = None) -> None:
+        self.options = options or []
 
     def __call__(self, kern_text: str, image: Path | None) -> str:
         if image is None:
@@ -232,7 +238,7 @@ class HomrTool:
         with tempfile.TemporaryDirectory() as tmpdir:
             dst = Path(tmpdir) / ("img" + image.suffix)
             shutil.copy(image, dst)
-            _run_homr_on_dir(Path(tmpdir))
+            _run_homr_on_dir(Path(tmpdir), self.options)
             xml_path = dst.with_suffix(".musicxml")
             if not xml_path.exists():
                 raise RuntimeError(f"homr produced no .musicxml for {image.name}")
@@ -251,7 +257,7 @@ class HomrTool:
                 dst.symlink_to(sample.image_path.resolve())
 
             try:
-                _run_homr_on_dir(tmp)
+                _run_homr_on_dir(tmp, self.options)
             except RuntimeError as e:
                 for sample in samples:
                     sample.set_failure(str(e))
@@ -600,6 +606,7 @@ TOOLS: dict[str, ToolFn] = {
     "music21": music21,
     "hum2xml": hum2xml,
     "homr": _homr_tool,
+    "homr-clef-key": HomrTool(["--clef-key-model"]),
     "oemer": oemer,
     "smt": _smt_tool,
     "transcoda": transcoda,

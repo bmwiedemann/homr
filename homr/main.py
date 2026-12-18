@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from homr import color_adjust, download_utils
+from homr import clef_key_model, color_adjust, download_utils
 from homr.autocrop import autocrop_with_offset
 from homr.bar_line_detection import (
     add_bar_lines_to_staffs,
@@ -192,6 +192,8 @@ class ProcessingConfig:
     # Only helps across many images (slow one-time MLProgram compile).
     coreml_encoder: bool
     title_detection: bool
+    # --clef-key-model: the model that reads every line's clef and key first
+    clef_key_model: str | None = None
 
 
 def process_image(
@@ -239,6 +241,10 @@ def read_page(image_path: str, config: ProcessingConfig) -> tuple[list[list[Enco
         transformer_config.use_gpu_inference = config.transformer_use_gpu
         transformer_config.use_coreml_encoder = config.coreml_encoder
 
+        clef_key = None
+        if config.clef_key_model:
+            clef_key = clef_key_model.ClefKeyReader(config.clef_key_model, image_path)
+
         result_staffs = parse_staffs(
             debug,
             multi_staffs,
@@ -246,6 +252,7 @@ def read_page(image_path: str, config: ProcessingConfig) -> tuple[list[list[Enco
             selected_staff=config.selected_staff,
             config=transformer_config,
             page_to_input_image=to_input_image,
+            clef_key=clef_key,
         )
 
         if not config.read_staff_positions:
@@ -419,7 +426,9 @@ def get_all_image_files_in_folder(folder: str) -> list[str]:
     return sorted(without_teasers)
 
 
-def download_weights(segnet_use_gpu: bool, transformer_use_gpu: bool, coreml_encoder: bool) -> None:
+def download_weights(
+    segnet_use_gpu: bool, transformer_use_gpu: bool, coreml_encoder: bool, clef_key: bool = False
+) -> None:
     base_url = "https://github.com/liebharc/homr/releases/download/onnx_checkpoints/"
     models = [segnet_path_onnx_fp16 if segnet_use_gpu else segnet_path_onnx]
     if transformer_use_gpu:
@@ -442,6 +451,9 @@ def download_weights(segnet_use_gpu: bool, transformer_use_gpu: bool, coreml_enc
     from homr import number_recognition  # noqa: PLC0415
 
     models.append(number_recognition.model_path)
+    if clef_key and not os.path.exists(clef_key_model.model_path):
+        eprint("Downloading the clef/key model")
+        clef_key_model.download_model()
     missing_models = [model for model in models if not os.path.exists(model)]
 
     if len(missing_models) == 0:
@@ -567,6 +579,13 @@ def main() -> None:
     parser.add_argument(
         "--no-title", action="store_true", help="Don't detect title for faster inference"
     )
+    parser.add_argument(
+        "--clef-key-model",
+        action="store_true",
+        help="Read the clef and key signature at the start of every line with a small "
+        "model first. Where it is sure, the transformer reads the line under them, "
+        "see homr/clef_key_model.py.",
+    )
 
     args = parser.parse_args()
 
@@ -584,7 +603,7 @@ def main() -> None:
     # transformer isn't already on CUDA/ROCm.
     coreml_encoder = args.coreml_encoder and not transformer_use_gpu and coreml_available()
 
-    download_weights(segnet_use_gpu, transformer_use_gpu, coreml_encoder)
+    download_weights(segnet_use_gpu, transformer_use_gpu, coreml_encoder, args.clef_key_model)
 
     if not args.no_title:
         download_ocr_weights()
@@ -603,6 +622,7 @@ def main() -> None:
         segnet_use_gpu,
         coreml_encoder,
         not args.no_title,
+        clef_key_model.model_path if args.clef_key_model else None,
     )
 
     xml_generator_args = XmlGeneratorArguments(

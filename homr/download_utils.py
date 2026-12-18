@@ -1,3 +1,4 @@
+import hashlib
 import os
 import tarfile
 import zipfile
@@ -21,8 +22,25 @@ def download_file(url: str, filename: str) -> None:
     raise Exception(f"Failed to download file {url}.")
 
 
+def download_checked(url: str, filename: str, sha256: str) -> None:
+    """Downloads url to filename, ValueError if its sha256 is another. The download goes
+    to a file of this process first, so runs started together don't clash."""
+    partial = f"{filename}.{os.getpid()}.part"
+    try:
+        download_file(url, partial)
+        with open(partial, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        if digest != sha256:
+            raise ValueError(f"{url} is not the expected file, its sha256 is {digest}")
+        os.replace(partial, filename)
+    finally:
+        if os.path.exists(partial):
+            os.remove(partial)
+
+
 def _download_file(url: str, filename: str) -> None:
     response = requests.get(url, stream=True, timeout=5)
+    response.raise_for_status()
     total = int(response.headers.get("content-length", 0))
     totalMb = round(total / 1024 / 1024)
     last_percent = -1

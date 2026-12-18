@@ -122,6 +122,9 @@ poetry run python -m validation.smb --tool homr
 # Continue an interrupted run
 poetry run python -m validation.smb --tool homr --continue
 
+# homr with --clef-key-model
+poetry run python -m validation.polish-scores --tool homr-clef-key
+
 # transcoda on the first 10 samples of polish scores
 poetry run python -m validation.polish-scores --tool transcoda --limit 10
 
