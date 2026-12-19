@@ -24,7 +24,8 @@ https://build.opensuse.org/package/show/home:bmwiedemannai:music/clefkey-trainin
 """
 
 import os
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from typing import TypeVar
 
 import cv2
@@ -219,10 +220,53 @@ class LinePlan:
         return f"{read} -> left to the transformer"
 
 
+VOICE_MIN = 2  # sure readings of a voice's other lines needed for its majority,
+VOICE_SHARE = 0.75  # and the share of them that must agree
+
+
+def _majority(values: list[str]) -> str | None:
+    if len(values) < VOICE_MIN:
+        return None
+    value, count = Counter(values).most_common(1)[0]
+    return value if count >= VOICE_SHARE * len(values) else None
+
+
 def voice_plans(lines: list[list[LineReading]]) -> list[LinePlan]:
     """The plan of each line of one voice, from the model's readings of its lines in
     reading order."""
-    return [LinePlan(readings, prefix_of_reading(readings)) for readings in lines]
+    plans = [LinePlan(readings, prefix_of_reading(readings)) for readings in lines]
+    _guard_voice(plans)
+    return plans
+
+
+def _guard_voice(plans: list[LinePlan]) -> None:
+    """A line's clef or key is not forced where the model surely read most of the voice's
+    other lines with another one: a part keeps its clef and key, so one line that stands
+    out is more likely misread than changed."""
+    for i, plan in enumerate(plans):
+        if plan.force is None:
+            continue
+        others = [p.force for j, p in enumerate(plans) if j != i and p.force is not None]
+        for field in ("clef", "key"):
+            value = getattr(plan.force, field)
+            if value is None:
+                continue
+            majority = _majority(
+                [getattr(p, field) for p in others if getattr(p, field) is not None]
+            )
+            if majority is not None and majority != value:
+                eprint(
+                    "Clef/key model: line",
+                    i,
+                    "of the voice reads",
+                    value,
+                    "against",
+                    majority,
+                    "on its other lines: not forced",
+                )
+                plan.force = replace(plan.force, **{field: None})
+        if plan.force.clef is None and plan.force.key is None:
+            plan.force = None
 
 
 LineKey = tuple[int, int]  # (index of the system, voice), as parse_staffs counts them

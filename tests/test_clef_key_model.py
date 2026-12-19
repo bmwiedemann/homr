@@ -10,6 +10,7 @@ from homr.clef_key_model import (
     LineReading,
     _staff_start,
     prefix_of_reading,
+    voice_plans,
     voices_of,
 )
 from homr.transformer.decoder_inference import StaffPrefix
@@ -80,3 +81,21 @@ class TestClefKeyModel(unittest.TestCase):
             voices_of(systems, [(0,)] * 3, 1, False),
             [[((0, 0), "a")], [((1, 0), "b")], [((2, 0), "c")]],
         )
+
+
+class TestVoiceGuard(unittest.TestCase):
+    def test_one_line_against_its_voice_is_not_forced(self) -> None:
+        lines = [[_reading("F4", 3)] for _ in range(5)] + [[_reading("C3", 3)]]
+        plans = voice_plans(lines)
+        self.assertEqual(plans[0].force, StaffPrefix("clef_F4", "keySignature_3"))
+        self.assertEqual(plans[5].force, StaffPrefix(key="keySignature_3"))
+
+    def test_a_voice_without_a_clear_majority_is_forced_line_by_line(self) -> None:
+        lines = [[_reading("C4")], [_reading("F4")], [_reading("C4")], [_reading("F4")]]
+        clefs = [p.force.clef if p.force else None for p in voice_plans(lines)]
+        self.assertEqual(clefs, ["clef_C4", "clef_F4", "clef_C4", "clef_F4"])
+
+    def test_a_short_voice_is_not_guarded(self) -> None:
+        lines = [[_reading("G2", 1)], [_reading("C1", 1)]]
+        clefs = [p.force.clef if p.force else None for p in voice_plans(lines)]
+        self.assertEqual(clefs, ["clef_G2", "clef_C1"])
