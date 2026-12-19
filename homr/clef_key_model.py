@@ -37,6 +37,14 @@ from homr.model import MultiStaff, Staff
 from homr.point_mapping import PointMapping
 from homr.simple_logging import eprint
 from homr.transformer.decoder_inference import StaffPrefix
+from homr.transformer.vocabulary import (
+    EncodedSymbol,
+    clef_anchor,
+    diatonic_to_pitch,
+    empty,
+    key_signature_alters,
+    pitch_to_diatonic,
+)
 from homr.type_definitions import NDArray
 
 MODEL_URL = "https://www.zq1.de/~bernhard/music/omr/tools/inkmap-omr/models/ck5h.onnx"
@@ -208,15 +216,20 @@ def prefix_of_reading(readings: list[LineReading]) -> StaffPrefix | None:
 
 @dataclass
 class LinePlan:
-    """What the model gives one line: a prefix the transformer is forced to start with."""
+    """What the model gives one line: a prefix the transformer is forced to start with,
+    or, for a line without clef, the clef and key it is moved to after it was read
+    freely (reclef_line)."""
 
     readings: list[LineReading]
     force: StaffPrefix | None = None
+    move_to: StaffPrefix | None = None
 
     def describe(self) -> str:
         read = " / ".join(r.describe() for r in self.readings) or "not read"
         if self.force is not None:
             return f"{read} -> forced {self.force.clef} {self.force.key}"
+        if self.move_to is not None:
+            return f"{read} -> moved to {self.move_to.clef} {self.move_to.key}"
         return f"{read} -> left to the transformer"
 
 
@@ -236,6 +249,7 @@ def voice_plans(lines: list[list[LineReading]]) -> list[LinePlan]:
     reading order."""
     plans = [LinePlan(readings, prefix_of_reading(readings)) for readings in lines]
     _guard_voice(plans)
+    _continue_lines_without_clef(plans)
     return plans
 
 
@@ -267,6 +281,27 @@ def _guard_voice(plans: list[LinePlan]) -> None:
                 plan.force = replace(plan.force, **{field: None})
         if plan.force.clef is None and plan.force.key is None:
             plan.force = None
+
+
+def _continue_lines_without_clef(plans: list[LinePlan]) -> None:
+    """A line the model surely reads as printing no clef (later systems of old prints)
+    continues its voice: it is moved to the clef and key the voice's previous line was
+    given; a sure key signature printed on it wins. Where the previous line was given no
+    clef, nothing is done; grand staffs are left alone. The line is read freely, not with
+    them as its prefix: where no clef is printed, the transformer takes a forced clef
+    token but reads the notes as with the clef it would have written."""
+    last: StaffPrefix | None = None
+    for plan in plans:
+        readings = plan.readings
+        no_clef = (
+            len(readings) == 1 and readings[0].clef == "none" and readings[0].clef_p >= CLEF_SURE
+        )
+        if no_clef and last is not None:
+            r = readings[0]
+            key = f"keySignature_{r.key}" if r.key != 0 and r.key_p >= KEY_SURE else last.key
+            plan.move_to = StaffPrefix(last.clef, key)
+        given = plan.force if plan.force is not None else plan.move_to
+        last = given if given is not None and given.clef is not None else None
 
 
 LineKey = tuple[int, int]  # (index of the system, voice), as parse_staffs counts them
@@ -324,3 +359,75 @@ class ClefKeyReader:
             return None
         eprint("Clef/key model, line", key, ":", plan.describe())
         return plan.force
+
+    def after_reading(self, key: LineKey, symbols: list[EncodedSymbol]) -> None:
+        """Moves a line without clef to the clef and key it continues."""
+        plan = self.plans.get(key)
+        if plan is not None and plan.move_to is not None:
+            reclef_line(symbols, plan.move_to)
+
+
+MAX_OCTAVE = 9  # the transformer's pitches: C0..B9
+_KEY_LIFTS = {1: "#", -1: "b"}
+
+
+def _key_lift(fifths: int, step: str) -> str:
+    """The lift a key signature gives a note on this step."""
+    return _KEY_LIFTS.get(key_signature_alters(fifths).get(step, 0), empty)
+
+
+def _fifths(key: str) -> int:
+    return int(key[len("keySignature_") :])
+
+
+def reclef_line(symbols: list[EncodedSymbol], to: StaffPrefix) -> None:
+    """Moves a line the transformer read freely to the clef and key it continues: every
+    note keeps its place on the staff and is read again with the continued clef; a note
+    which only followed the key signature the transformer wrote follows the continued
+    one, a note with an accidental of its own keeps it. (The tokens give sounding pitches,
+    so a printed accidental which the old key gives too is taken for the key's.) After a
+    clef within the line (one printed there) the notes keep their pitch, only the key is
+    changed; after a key signature within the line the transformer's key holds. A line
+    whose start the transformer wrote without a clef, or with an octave clef, is left
+    alone."""
+    start = key_at = None
+    for i, s in enumerate(symbols):  # the signs before the first note, rest or barline
+        if s.rhythm.startswith(("note", "rest", "measureRest")) or "barline" in s.rhythm:
+            break
+        if start is None and s.rhythm.startswith("clef_"):
+            start = i
+        elif key_at is None and s.rhythm.startswith("keySignature_"):
+            key_at = i
+    old_clef = symbols[start].rhythm if start is not None else ""
+    new_clef = to.clef or ""
+    old_anchor, new_anchor = clef_anchor(old_clef), clef_anchor(new_clef)
+    if start is None or old_anchor is None or new_anchor is None or "_8v" in old_clef:
+        eprint("Clef/key model: no clef at the line's start to move its notes from: left as read")
+        return
+    old_key = _fifths(symbols[key_at].rhythm) if key_at is not None else 0
+    new_key = _fifths(to.key) if to.key is not None else old_key
+    shift = new_anchor - old_anchor
+    from_key, to_key = old_key, new_key
+    for j, s in enumerate(symbols[start + 1 :], start + 1):
+        if s.rhythm.startswith("clef"):
+            shift = 0
+            continue
+        if s.rhythm.startswith("keySignature_") and j != key_at:
+            from_key = to_key = _fifths(s.rhythm)
+            continue
+        number = pitch_to_diatonic(s.pitch)
+        if not s.rhythm.startswith("note") or number is None:
+            continue
+        if not 0 <= (number + shift) // 7 <= MAX_OCTAVE:
+            continue
+        pitch = diatonic_to_pitch(number + shift)
+        if s.lift == _key_lift(from_key, s.pitch[0]):
+            s.lift = _key_lift(to_key, pitch[0])
+        s.pitch = pitch
+    symbols[start].rhythm = new_clef
+    if to.key is not None:
+        if key_at is not None:
+            symbols[key_at].rhythm = to.key
+        else:
+            symbols.insert(start + 1, EncodedSymbol(to.key))
+    eprint("Clef/key model: line read freely as", old_clef, old_key, "moved to", new_clef, new_key)

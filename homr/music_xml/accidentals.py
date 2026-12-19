@@ -2,14 +2,7 @@
 
 from homr.music_xml import mapping
 from homr.music_xml import model as m
-
-
-def _key_signature_alters(fifths: int) -> dict[str, int]:
-    if fifths > 0:
-        return dict.fromkeys("FCGDAEB"[:fifths], 1)
-    if fifths < 0:
-        return dict.fromkeys("BEADGCF"[:-fifths], -1)
-    return {}
+from homr.transformer.vocabulary import key_signature_alters
 
 
 def add_accidentals(part: m.Part) -> None:
@@ -17,7 +10,7 @@ def add_accidentals(part: m.Part) -> None:
     key_alters: dict[str, int] = {}
     for measure in part.measures:
         for key in (item for item in measure.items if isinstance(item, m.Key)):
-            key_alters = _key_signature_alters(key.fifths)
+            key_alters = key_signature_alters(key.fifths)
         _add_measure_accidentals(measure, key_alters)
 
 

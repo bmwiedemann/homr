@@ -1,5 +1,4 @@
 import json
-import re
 from collections import defaultdict
 
 import torch
@@ -9,44 +8,18 @@ from homr.transformer.vocabulary import (
     BEAMS,
     EncodedSymbol,
     Vocabulary,
+    clef_anchor,
     empty,
     has_rhythm_symbol_a_position,
     is_beamable,
     is_lower_position,
     is_upper_or_has_no_position,
     nonote,
+    pitch_to_diatonic,
     sort_token_chords,
 )
 
 vocab = Vocabulary()
-
-NOTE_TO_DIATONIC = {
-    "C": 0,
-    "D": 1,
-    "E": 2,
-    "F": 3,
-    "G": 4,
-    "A": 5,
-    "B": 6,
-}
-
-CLEF_ANCHORS = {
-    "clef_G1": "D5",
-    "clef_G2": "B4",
-    "clef_F3": "F3",
-    "clef_F4": "D3",
-    "clef_F5": "B2",
-    "clef_C1": "G4",
-    "clef_C2": "E4",
-    "clef_C3": "C4",
-    "clef_C4": "A3",
-    "clef_C5": "F3",
-    # Pitches are written pitches, so an octave clef has the anchor of its base clef
-    "clef_G2_8vb": "B4",
-    "clef_G2_8va": "B4",
-    "clef_F4_8vb": "D3",
-    "clef_F4_8va": "D3",
-}
 
 
 def check_token_line(line: EncodedSymbol) -> None:
@@ -181,24 +154,10 @@ def token_lines_to_str(symbols: list[EncodedSymbol]) -> str:
     return str.join("\n", chord_strings)
 
 
-def _pitch_to_diatonic(pitch: str) -> int | None:
-    match = re.match(r"^([A-G])[#bN]*([0-9])$", pitch)
-    if not match:
-        return None
-    note, octave = match.groups()
-    return int(octave) * 7 + NOTE_TO_DIATONIC[note]
-
-
-def _clef_anchor(clef: str) -> int | None:
-    if clef not in CLEF_ANCHORS:
-        return None
-    return _pitch_to_diatonic(CLEF_ANCHORS[clef])
-
-
 def max_ledger_lines(tokens: list[EncodedSymbol]) -> int:
     anchors = {
-        "upper": _clef_anchor("clef_G2"),
-        "lower": _clef_anchor("clef_F4"),
+        "upper": clef_anchor("clef_G2"),
+        "lower": clef_anchor("clef_F4"),
     }
     max_ledger_lines = 0
     for symbol in tokens:
@@ -206,7 +165,7 @@ def max_ledger_lines(tokens: list[EncodedSymbol]) -> int:
             "2"
         )  # ignore the difference between upper/upper2 or lower/lower2
         if symbol.rhythm.startswith("clef"):
-            anchor = _clef_anchor(symbol.rhythm)
+            anchor = clef_anchor(symbol.rhythm)
             if anchor is None:
                 continue
             if position_type in anchors:
@@ -222,7 +181,7 @@ def max_ledger_lines(tokens: list[EncodedSymbol]) -> int:
         if symbol.pitch in (nonote, empty):
             continue
 
-        absolute_val = _pitch_to_diatonic(symbol.pitch)
+        absolute_val = pitch_to_diatonic(symbol.pitch)
         if absolute_val is None:
             continue
 

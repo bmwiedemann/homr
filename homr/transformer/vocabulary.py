@@ -170,6 +170,59 @@ def is_upper_or_has_no_position(position: str) -> bool:
     return not is_lower_position(position)
 
 
+STEPS = "CDEFGAB"
+
+# The pitch of the middle line of each clef. Pitches are written pitches, so an octave
+# clef has the anchor of its base clef.
+CLEF_ANCHORS = {
+    "clef_G1": "D5",
+    "clef_G2": "B4",
+    "clef_F3": "F3",
+    "clef_F4": "D3",
+    "clef_F5": "B2",
+    "clef_C1": "G4",
+    "clef_C2": "E4",
+    "clef_C3": "C4",
+    "clef_C4": "A3",
+    "clef_C5": "F3",
+    "clef_G2_8vb": "B4",
+    "clef_G2_8va": "B4",
+    "clef_F4_8vb": "D3",
+    "clef_F4_8va": "D3",
+}
+
+
+def pitch_to_diatonic(pitch: str) -> int | None:
+    """The number of a pitch's staff position, counted in steps from C0; None for no pitch."""
+    match = re.match(r"^([A-G])[#bN]*([0-9])$", pitch)
+    if not match:
+        return None
+    note, octave = match.groups()
+    return int(octave) * 7 + STEPS.index(note)
+
+
+def clef_anchor(clef: str) -> int | None:
+    """The staff position (pitch_to_diatonic) of a clef's middle line; None for a clef
+    without pitch."""
+    if clef not in CLEF_ANCHORS:
+        return None
+    return pitch_to_diatonic(CLEF_ANCHORS[clef])
+
+
+def diatonic_to_pitch(number: int) -> str:
+    """Inverse of pitch_to_diatonic."""
+    return STEPS[number % 7] + str(number // 7)
+
+
+def key_signature_alters(fifths: int) -> dict[str, int]:
+    """The steps a key signature alters: {"F": 1, "C": 1} for two sharps."""
+    if fifths > 0:
+        return dict.fromkeys("FCGDAEB"[:fifths], 1)
+    if fifths < 0:
+        return dict.fromkeys("BEADGCF"[:-fifths], -1)
+    return {}
+
+
 def _split_articulations(articulation: str) -> list[str]:
     """Split combined articulations while keeping dynamic modifiers intact.
 

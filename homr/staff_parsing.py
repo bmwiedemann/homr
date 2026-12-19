@@ -411,6 +411,8 @@ def parse_staffs(
             result_staff = parse_staff_image(
                 debug, i, staff, image, regions, config, page_to_input_image, prefix
             )
+            if clef_key is not None:
+                clef_key.after_reading((staff_index, voice), result_staff)
             i += 1
             if len(result_staff) == 0:
                 eprint("Skipping empty staff", i - 1)

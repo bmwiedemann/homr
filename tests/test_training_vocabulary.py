@@ -1,8 +1,7 @@
 import unittest
 
-from homr.transformer.vocabulary import EncodedSymbol, Vocabulary
+from homr.transformer.vocabulary import CLEF_ANCHORS, EncodedSymbol, Vocabulary
 from training.transformer.training_vocabulary import (
-    CLEF_ANCHORS,
     max_ledger_lines,
     read_token_lines,
     token_lines_to_str,
